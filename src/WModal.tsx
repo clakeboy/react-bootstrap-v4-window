@@ -201,7 +201,6 @@ export class WModal extends React.Component<Props,State> {
         }
         this.callback = opt.callback||cb||undefined;
         this.modalType = ModalTypes.ModalAlert;
-        console.log(opt.isCloseBtn??this.props.isCloseBtn);
         this.setState({
             title:opt.title??'Prompt',
             content:opt.content??'',

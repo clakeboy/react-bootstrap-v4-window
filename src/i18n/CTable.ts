@@ -13,6 +13,7 @@ const zh_cn:any = {
     "Delete Row":"删除行",
     "Clone Row":"克隆行数据",
     "Condition Filter":"条件查询",
+    "Reset Column Order":"重置列顺序",
 };
 
 const en_us:any = {
@@ -30,6 +31,7 @@ const en_us:any = {
     "Delete Row":"Delete Row",
     "Clone Row":"Clone Row",
     "Condition Filter":"Condition Filter",
+    "Reset Column Order":"Reset Column Order",
 };
 
 const CTableLang:any = {

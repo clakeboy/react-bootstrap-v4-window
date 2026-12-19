@@ -280,7 +280,7 @@ class CTableTest extends React.Component {
                         })
                     }}>editor</Button>      
                 </ButtonGroup>
-                <CTable hidden={this.state.hidden} ref={c=>this.table=c} noWrap={false} position={{
+                <CTable jsxId={'sub_mbl_hbl_1_container_list'} hidden={this.state.hidden} ref={c=>this.table=c} noWrap={false} position={{
                     right:'10px',
                     left:'10px',
                     top:'50px',

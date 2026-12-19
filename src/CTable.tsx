@@ -229,6 +229,7 @@ interface State {
     selectHalf: boolean //半选中状态
     selectRows: any[] //选中的数据列表
     focus: number //当前显示焦点
+    columnOrder: string[] //列顺序
 }
 
 export class CTable extends React.Component<Props,State> {
@@ -316,7 +317,8 @@ export class CTable extends React.Component<Props,State> {
             selectAll: false, //选中全部状态
             selectHalf: false, //半选中状态
             selectRows: [], //选中的数据列表
-            focus: -1 //当前显示焦点
+            focus: -1, //当前显示焦点
+            columnOrder: this.loadColumnOrder()
         };
 
         this.originalData = this.state.data.slice(0);
@@ -355,6 +357,7 @@ export class CTable extends React.Component<Props,State> {
     }
 
     componentDidUpdate(prevProps: Readonly<Props>, prevState: Readonly<State>, snapshot?: any): void {
+        this.bindSplit();
         if (this.table_head) {
             this.table_body.style.width = this.width
             let list = this.table_head.querySelectorAll('th');
@@ -442,6 +445,9 @@ export class CTable extends React.Component<Props,State> {
             return true
         }
         if (this.props.select !== nextProps.select) {
+            return true
+        }
+        if (nextState.columnOrder !== this.state.columnOrder) {
             return true
         }
         return nextState.data !== this.state.data;
@@ -1034,11 +1040,252 @@ export class CTable extends React.Component<Props,State> {
     }
 
     /**
+     * 列顺序存储 key
+     */
+    getColumnStorageKey() {
+        let id = this.props.jsxId || this.props.source;
+        return id ? `ck-ctable-column-order-${id}` : '';
+    }
+
+    loadColumnOrder(): string[] {
+        let key = this.getColumnStorageKey();
+        if (!key) {
+            return [];
+        }
+        try {
+            let raw = window.localStorage.getItem(key);
+            let order = raw ? JSON.parse(raw) : [];
+            return Array.isArray(order) ? order : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    saveColumnOrder(order: string[]) {
+        let key = this.getColumnStorageKey();
+        if (!key) {
+            return;
+        }
+        try {
+            window.localStorage.setItem(key, JSON.stringify(order));
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    getColumnId(item: any, key: number) {
+        return item.props.field ?? `__col_${key}`;
+    }
+
+    /**
+     * 获取按当前列顺序排好的列
+     */
+    getColumns() {
+        let list: any[] = [];
+        React.Children.forEach(this.props.children, (item: any, key: number) => {
+            if (!item || isToolbar(item)) {
+                return;
+            }
+            list.push({ item, key, id: this.getColumnId(item, key) });
+        });
+        if (this.state.columnOrder.length === 0) {
+            return list;
+        }
+        let sorted: any[] = [];
+        this.state.columnOrder.forEach((id: string) => {
+            let col = list.find((item: any) => item.id === id);
+            if (col && !sorted.includes(col)) {
+                sorted.push(col);
+            }
+        });
+        list.forEach((col: any) => {
+            if (!sorted.includes(col)) {
+                sorted.push(col);
+            }
+        });
+        return sorted;
+    }
+
+    moveColumn(fromId: string, toId: string) {
+        if (!fromId || !toId || fromId === toId) {
+            return;
+        }
+        let order = this.getColumns().map((col: any) => col.id);
+        let from = order.indexOf(fromId);
+        let to = order.indexOf(toId);
+        if (from === -1 || to === -1) {
+            return;
+        }
+        order.splice(from, 1);
+        order.splice(to, 0, fromId);
+        this.saveColumnOrder(order);
+        this.setState({ columnOrder: order });
+    }
+
+    columnMouseDown = (id: string) => (e: React.MouseEvent<HTMLElement>) => {
+        if (!this.props.move || e.button !== 0) {
+            return;
+        }
+        let target = e.target as HTMLElement;
+        if (target && target.closest && target.closest('.ck-column-split')) {
+            return;
+        }
+        // 阻止文字选择和链接原生拖拽
+        e.preventDefault();
+        let startX = e.clientX;
+        let dragging = false;
+        let th = e.currentTarget as HTMLElement;
+        let ghost: HTMLElement | null = null;
+        let ghostLeft = 0;
+        let ghostCenter = 0;
+        let ghostWidth = 0;
+        let onMove = (ev: MouseEvent) => {
+            let dx = ev.clientX - startX;
+            if (!dragging) {
+                if (Math.abs(dx) < 4) {
+                    return;
+                }
+                dragging = true;
+                let selection = window.getSelection();
+                if (selection) {
+                    selection.removeAllRanges();
+                }
+                let rect = th.getBoundingClientRect();
+                let computed = window.getComputedStyle(th);
+                ghostLeft = rect.left;
+                ghostCenter = rect.left + rect.width / 2;
+                ghostWidth = rect.width;
+                ghost = th.cloneNode(true) as HTMLElement;
+                ghost.removeAttribute('id');
+                ghost.removeAttribute('data-column-id');
+                ghost.removeAttribute('data-key');
+                ghost.querySelectorAll('[id]').forEach((item: any) => item.removeAttribute('id'));
+                ghost.querySelectorAll('.ck-column-split').forEach((item: any) => item.remove());
+                ghost.style.position = 'fixed';
+                ghost.style.display = 'flex';
+                ghost.style.alignItems = 'center';
+                ghost.style.justifyContent = 'center';
+                ghost.style.top = rect.top + 'px';
+                ghost.style.left = rect.left + 'px';
+                ghost.style.width = rect.width + 'px';
+                ghost.style.height = rect.height + 'px';
+                ghost.style.margin = '0';
+                ghost.style.padding = computed.padding;
+                ghost.style.zIndex = '10000';
+                ghost.style.pointerEvents = 'none';
+                ghost.style.opacity = '0.95';
+                ghost.style.boxSizing = 'border-box';
+                ghost.style.backgroundColor = computed.backgroundColor;
+                ghost.style.color = computed.color;
+                ghost.style.fontSize = computed.fontSize;
+                ghost.style.fontWeight = computed.fontWeight;
+                ghost.style.border = computed.border;
+                ghost.style.boxShadow = '0 2px 8px rgba(0, 0, 0, .3), inset 0 0 0 2px #007bff';
+                document.body.appendChild(ghost);
+                document.body.classList.add('ck-column-drag-cursor');
+                th.classList.add('ck-column-dragging');
+            }
+            if (ghost) {
+                ghost.style.left = (ghostLeft + dx) + 'px';
+            }
+            this.moveColumnByX(id, ghostCenter + dx, ghostWidth);
+        };
+        let onUp = () => {
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            document.body.classList.remove('ck-column-drag-cursor');
+            th.classList.remove('ck-column-dragging');
+            if (ghost && ghost.parentNode) {
+                ghost.parentNode.removeChild(ghost);
+            }
+            ghost = null;
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+    }
+
+    hasColumnChanged() {
+        let order = this.getColumns().map((col: any) => col.id);
+        let defaultOrder: string[] = [];
+        React.Children.forEach(this.props.children, (item: any, key: number) => {
+            if (!item || isToolbar(item)) {
+                return;
+            }
+            defaultOrder.push(this.getColumnId(item, key));
+        });
+        if (order.length !== defaultOrder.length) {
+            return true;
+        }
+        return order.some((id: string, index: number) => id !== defaultOrder[index]);
+    }
+
+    getColumnResetTitle() {
+        let i18 = i18n.getLang();
+        let lang = CTableLang[i18.short] || CTableLang['en'];
+        return lang['Reset Column Order'];
+    }
+
+    resetColumnOrder = () => {
+        let key = this.getColumnStorageKey();
+        if (key) {
+            try {
+                window.localStorage.removeItem(key);
+            } catch (e) {
+                // ignore
+            }
+        }
+        this.setState({ columnOrder: [] });
+    }
+
+    /**
+     * 拖动列中心进入相邻列中心的一段区间即交换，避免大小列切换时来回抖动
+     */
+    moveColumnByX(fromId: string, centerX: number, width: number) {
+        if (!this.table_head) {
+            return;
+        }
+        // 提前量按被拖列宽度计算，保证交换后不会立即触发反向交换
+        let offset = width * 0.35;
+        let guard = 0;
+        while (guard++ < 100) {
+            let ths = Array.from(this.table_head.querySelectorAll('th[data-column-id]')) as HTMLElement[];
+            let curIndex = ths.findIndex((th) => th.dataset.columnId === fromId);
+            if (curIndex === -1) {
+                return;
+            }
+            let next = curIndex < ths.length - 1 ? ths[curIndex + 1] : null;
+            if (next) {
+                let rect = next.getBoundingClientRect();
+                if (centerX + offset > rect.left + rect.width / 2) {
+                    this.moveColumn(fromId, next.dataset.columnId || '');
+                    continue;
+                }
+            }
+            let prev = curIndex > 0 ? ths[curIndex - 1] : null;
+            if (prev) {
+                let rect = prev.getBoundingClientRect();
+                if (centerX - offset < rect.left + rect.width / 2) {
+                    this.moveColumn(fromId, prev.dataset.columnId || '');
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+
+    /**
      * binding column split
      */
     bindSplit() {
         if (this.props.move) {
-            this.headerSplits.forEach((split:any) => {
+            let splits: HTMLElement[] = [];
+            this.headerSplits.forEach((split: any) => {
+                if (split && split.isConnected && !splits.includes(split)) {
+                    splits.push(split);
+                }
+            });
+            this.headerSplits = splits;
+            splits.forEach((split: any) => {
                 if (!this.drag) {
                     this.dragColumnLeft = 0;
                     this.dragWidth      = 0;
@@ -1072,8 +1319,10 @@ export class CTable extends React.Component<Props,State> {
                             return true;
                         }
                     });
-                } else {
+                    split.dataset.splitBound = '1';
+                } else if (split.dataset.splitBound !== '1') {
                     this.drag.setEventDom(split);
+                    split.dataset.splitBound = '1';
                 }
             });
         }
@@ -1210,6 +1459,10 @@ export class CTable extends React.Component<Props,State> {
     render() {
         return (
             <div ref={(c:any) => this.mainDom = c} className={this.getMainClasses()} style={this.getStyles()}>
+                {this.props.move && this.hasColumnChanged() ?
+                    <div className='ck-column-reset' title={this.getColumnResetTitle()} onClick={this.resetColumnOrder}>
+                        <Icon icon='undo-alt'/>
+                    </div> : null}
                 <div ref={(c:any) => this.conDom = c} className={this.getBodyClasses()}>
                     {this.renderHeader()}
                     {this.renderRows()}
@@ -1234,10 +1487,7 @@ export class CTable extends React.Component<Props,State> {
                                 {this.props.edit || this.props.selectOnce ? <Icon icon='list'/> :
                                     <CCheckbox ref={(c:any) => this.allchk=c} onChange={this.selectAll} checked={this.state.selectAll} half={this.state.selectHalf}/>}
                             </th> : null}
-                        {React.Children.map(this.props.children, (item, key) => {
-                            if (!item || isToolbar(item)) {
-                                return null;
-                            }
+                        {this.getColumns().map(({ item, key, id }) => {
                             this.cacheRow[item.props.field] = item.props?.def ?? '';
                             if (item.props.hide) {
                                 return null;
@@ -1260,15 +1510,16 @@ export class CTable extends React.Component<Props,State> {
                                 sort_icon = 'sort-alpha-' + (this.sortList[item.props.field] === 'asc' ? 'down' : 'up');
                             }
                             return (
-                                <th onContextMenu={this.menuContextHandler('')} id={this.domId + '-' + key} data-key={'head_' + key} style={style}>
+                                <th key={id} onContextMenu={this.menuContextHandler('')} id={this.domId + '-' + key} data-key={'head_' + key}
+                                    data-column-id={id} style={style} onMouseDown={this.columnMouseDown(id)}>
                                     {this.is_sort ?
                                         <a className='ck-ctable-sort' href='javascript://' id={`${this.domId}-sort-${item.props.field}`}
-                                           data-field={item.props.field}
+                                           data-field={item.props.field} draggable={false}
                                            onClick={this.sortHandler}>
                                             {item.props.text}{'\u0020'}
                                             <Icon icon={sort_icon}/></a> : item.props.text}
                                     {this.props.move ?
-                                        <span ref={c => this.headerSplits.push(c)} data-key={this.domId + '-' + key} className='ck-column-split'/> : null}
+                                        <span ref={c => { if (c) this.headerSplits.push(c); }} data-key={this.domId + '-' + key} className='ck-column-split'/> : null}
                                 </th>
                             );
                         })}
@@ -1311,8 +1562,8 @@ export class CTable extends React.Component<Props,State> {
                         <th style={{width:'20px',textAlign:'center'}}>
                             <CCheckbox ref={'row_' + i} onChange={this.changeHandler(row, i)} checked={checked}/>
                         </th> : null}
-                    {React.Children.map(this.props.children, (item, key) => {
-                        if (!item || isToolbar(item) || item.props.hide) {
+                    {this.getColumns().map(({ item, key, id }) => {
+                        if (item.props.hide) {
                             return null;
                         }
                         //set style
@@ -1346,7 +1597,7 @@ export class CTable extends React.Component<Props,State> {
                             return (
                                 <td onContextMenu={this.menuContextHandler(dataType)} id={this.domId + '-' + key} data-row={`${i}`} data-field={item.props.field}
                                     className={item.props.className}
-                                    key={'col_' + key}>{React.cloneElement(item, {
+                                    key={id}>{React.cloneElement(item, {
                                     text : item.props.text,
                                     row  : row,
                                     value: row[item.props.field]
@@ -1357,6 +1608,7 @@ export class CTable extends React.Component<Props,State> {
                                 item.props.disabled=true;
                             }
                             return <td onContextMenu={this.menuContextHandler(dataType)} id={this.domId + '-' + key}
+                                       key={id}
                                        data-field={item.props.field}
                                        style={style}
                                        onClick={(e) => {
@@ -1387,8 +1639,8 @@ export class CTable extends React.Component<Props,State> {
                         {this.editRows.indexOf(i) === -1 ? null :
                             <Icon id={`${this.domId}-edit-row-icon-${i}`} icon='edit' className={this.props.disabled?'text-secondary':'text-success'}/>}
                     </th>
-                    {React.Children.map(this.props.children, (item, key) => {
-                        if (!item || isToolbar(item) || item.props.hide) {
+                    {this.getColumns().map(({ item, key, id }) => {
+                        if (item.props.hide) {
                             return null;
                         }
                         //set style
@@ -1406,6 +1658,7 @@ export class CTable extends React.Component<Props,State> {
                         return (
                             <td onContextMenu={this.menuContextHandler(dataType)}
                                 className={disabled ? 'disabled' : ''} id={this.domId + '-' + key}
+                                key={id}
                                 data-field={item.props.field}
                                 style={style}
                                 onClick={(e) => {
@@ -1442,15 +1695,15 @@ export class CTable extends React.Component<Props,State> {
         return (
             <tr id={this.domId + '-edit'}>
                 <th style={{width:'20px',textAlign:'center'}}><Icon icon='chevron-circle-right'/></th>
-                {React.Children.map(this.props.children, (item, key) => {
-                    if (!item || isToolbar(item) || item.props.hide) {
+                {this.getColumns().map(({ item, key, id }) => {
+                    if (item.props.hide) {
                         return null;
                     }
                     let style = {
                         width: item.props.width
                     };
                     return (
-                        <td style={style} id={this.domId + '-' + key}>
+                        <td style={style} id={this.domId + '-' + key} key={id}>
                             <CTableInput onFocus={this.addNewHandler}/>
                         </td>
                     );
@@ -1556,8 +1809,8 @@ export class CTable extends React.Component<Props,State> {
                     <tr>
                         {this.props.select || this.props.edit ?
                             <td width='20px'><Icon icon='chart-line'/></td> : null}
-                        {React.Children.map(this.props.children, (item, key) => {
-                            if (!item || isToolbar(item) || item.props.hide) {
+                        {this.getColumns().map(({ item, key, id }) => {
+                            if (item.props.hide) {
                                 return null;
                             }
                             let align = item.props.align || this.props.align;
@@ -1569,10 +1822,10 @@ export class CTable extends React.Component<Props,State> {
                             }
                             if ((fields && !fields.includes(item.props.field)) || 
                                 (total[item.props.field] === undefined || total[item.props.field] === null)) {
-                                return <td id={this.domId + '-' + key} data-field={item.props.field} style={style}/>
+                                return <td id={this.domId + '-' + key} key={id} data-field={item.props.field} style={style}/>
                             }
                             return (
-                                <td id={this.domId + '-' + key} data-field={item.props.field} style={style}>
+                                <td id={this.domId + '-' + key} key={id} data-field={item.props.field} style={style}>
                                     {item.props.onFormat ? item.props.onFormat(total[item.props.field], total, item.props.field) : total[item.props.field]}
                                 </td>
                             );
